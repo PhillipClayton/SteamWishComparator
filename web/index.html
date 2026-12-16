@@ -5,17 +5,19 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#090a12">
   <title>Steam Wishlist Matcher // Cyberdeck</title>
-  <link rel="stylesheet" href="/styles.css">
-  <script src="/app.js" defer></script>
+  <link rel="stylesheet" href="./styles.css">
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js" defer></script>
+  <script src="./config.js" defer></script>
+  <script src="./app.js" defer></script>
 </head>
 <body>
   <div class="page-shell">
     <header class="topbar">
-      <a class="brand" href="/" aria-label="Steam Wishlist Matcher home">
+      <a class="brand" href="./" aria-label="Steam Wishlist Matcher home">
         <span class="brand-mark" aria-hidden="true">S/W</span>
         <span>STEAM<span class="brand-slash">/</span>MATCHER</span>
       </a>
-      <div class="local-status"><span class="status-dot"></span> LOCAL SESSION <span class="status-divider">/</span> YOUR DATA STAYS YOURS</div>
+      <div class="local-status"><span class="status-dot"></span> BROWSER PROCESSING <span class="status-divider">/</span> YOUR SPREADSHEET STAYS LOCAL</div>
       <span class="build-tag">SYS.01</span>
     </header>
 
@@ -58,7 +60,6 @@
 
             <div class="field-group">
               <label for="spreadsheet">GAME LIST SPREADSHEET <span class="required">*</span></label>
-              <label for="spreadsheet">GAME LIST SPREADSHEET <span class="required">*</span></label>
               <label class="dropzone" id="dropzone" for="spreadsheet">
                 <input id="spreadsheet" name="spreadsheet" type="file" accept=".csv,.xlsx,.xlsm" required>
                 <span class="upload-glyph" aria-hidden="true">↑</span>
@@ -70,7 +71,7 @@
           </div>
 
           <div class="form-footer">
-            <p><span class="privacy-lock" aria-hidden="true">◆</span> Spreadsheet processed locally. Only public Steam data is requested.</p>
+            <p><span class="privacy-lock" aria-hidden="true">◆</span> Spreadsheet stays in your browser. The proxy only requests public Steam data.</p>
             <button id="submit-button" class="primary-button" type="submit">
               <span>RUN COMPARISON</span><span class="button-arrow" aria-hidden="true">↗</span>
             </button>
