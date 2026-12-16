@@ -14,9 +14,10 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 from urllib.parse import urlparse
-import xml.etree.ElementTree as ET
 
 import requests
+import defusedxml.ElementTree as ET
+from defusedxml.common import DefusedXmlException
 from rapidfuzz import fuzz, process
 
 STEAM_WISHLIST_URL = "https://api.steampowered.com/IWishlistService/GetWishlist/v1/"
@@ -160,7 +161,7 @@ def resolve_steam_id(profile_input: str, session: requests.Session) -> str:
     try:
         root = ET.fromstring(response.text)
         steam_id = root.findtext("steamID64")
-    except ET.ParseError:
+    except (ET.ParseError, DefusedXmlException):
         steam_id = None
     if not steam_id or not re.fullmatch(r"\d{17}", steam_id.strip()):
         raise ValueError("Could not resolve that custom profile URL. Try using your 17-digit SteamID64.")
