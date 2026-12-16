@@ -205,7 +205,7 @@ def fetch_app_names(appids: list[int], session: requests.Session, cache_path: Pa
         else:
             missing.append(appid)
 
-    # Steam Store appdetails supports comma-separated appids. Keep batches modest.
+    # Keep batches modest; fall back to individual lookups if Steam rejects a batch.
     for start in range(0, len(missing), 50):
         batch = missing[start:start + 50]
         response = session.get(
@@ -213,6 +213,21 @@ def fetch_app_names(appids: list[int], session: requests.Session, cache_path: Pa
             params={"appids": ",".join(map(str, batch)), "l": "english"},
             timeout=45,
         )
+        if response.status_code == 400 and len(batch) > 1:
+            for appid in batch:
+                response = session.get(
+                    STEAM_APPDETAILS_URL,
+                    params={"appids": str(appid), "l": "english"},
+                    timeout=45,
+                )
+                response.raise_for_status()
+                entry = response.json().get(str(appid), {})
+                name = entry.get("data", {}).get("name") if entry.get("success") else None
+                if name:
+                    result[appid] = name
+                    cache[str(appid)] = name
+                time.sleep(0.25)
+            continue
         response.raise_for_status()
         data = response.json()
         for appid in batch:
