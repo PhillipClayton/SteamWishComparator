@@ -6,6 +6,8 @@ const submitButton = document.querySelector("#submit-button");
 const loading = document.querySelector("#loading");
 const errorMessage = document.querySelector("#error-message");
 const results = document.querySelector("#results");
+const localServer = ["localhost", "127.0.0.1"].includes(location.hostname);
+let reportUrl;
 
 fileInput.addEventListener("change", () => {
   fileLabel.textContent = fileInput.files[0]?.name || "Drop your file here";
@@ -39,15 +41,43 @@ form.addEventListener("submit", async (event) => {
   loading.hidden = false;
   submitButton.disabled = true;
   submitButton.querySelector("span").textContent = "SCANNING...";
+  if (reportUrl) URL.revokeObjectURL(reportUrl);
 
   try {
-    const response = await fetch("/api/compare", {
-      method: "POST",
-      body: new FormData(form),
-    });
-    const payload = await response.json();
-    if (!response.ok) throw new Error(payload.error || "The comparison could not be completed.");
-    renderResults(payload);
+    const proxyUrl = window.STEAM_PROXY_URL?.trim();
+    if (!proxyUrl && !localServer) {
+      throw new Error("The Steam proxy is not configured. Set STEAM_PROXY_URL in web/config.js.");
+    }
+    if (proxyUrl) {
+      const file = fileInput.files[0];
+      if (!file) throw new Error("Choose a spreadsheet file to upload.");
+      if (file.size > 25 * 1024 * 1024) throw new Error("Choose a spreadsheet smaller than 25 MB.");
+      const spreadsheet = await readSpreadsheet(file);
+      const steam = await fetchSteamData(proxyUrl, form.elements.profile.value);
+      const matches = compareWishlist(steam.games, spreadsheet.games);
+      const payload = {
+        steam_id: steam.steam_id,
+        uploaded_filename: file.name,
+        wishlist_items: steam.wishlist_items,
+        match_count: matches.length,
+        no_match: Math.max(0, steam.wishlist_items - matches.length),
+        unknown_platform: spreadsheet.unknown.length,
+        exact: matches.filter((match) => match.match_type === "Exact"),
+        strong_fuzzy: matches.filter((match) => match.match_type === "Strong fuzzy"),
+        review: matches.filter((match) => match.match_type === "Review"),
+      };
+      reportUrl = createReportUrl(matches, spreadsheet.unknown);
+      payload.download_url = reportUrl;
+      renderResults(payload);
+    } else {
+      const response = await fetch("/api/compare", {
+        method: "POST",
+        body: new FormData(form),
+      });
+      const payload = await response.json();
+      if (!response.ok) throw new Error(payload.error || "The comparison could not be completed.");
+      renderResults(payload);
+    }
   } catch (error) {
     errorMessage.textContent = error.message || "The comparison could not be completed.";
     errorMessage.hidden = false;
@@ -57,6 +87,227 @@ form.addEventListener("submit", async (event) => {
     submitButton.querySelector("span").textContent = "RUN COMPARISON";
   }
 });
+
+async function fetchSteamData(proxyUrl, profile) {
+  let response;
+  try {
+    response = await fetch(proxyUrl, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ profile }),
+    });
+  } catch {
+    throw new Error("Could not reach the Steam proxy. Check its URL and deployment.");
+  }
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload.error || "Steam data could not be loaded.");
+  if (!Array.isArray(payload.games) || !payload.steam_id) {
+    throw new Error("The Steam proxy returned an invalid response.");
+  }
+  return payload;
+}
+
+async function readSpreadsheet(file) {
+  if (!window.XLSX) throw new Error("The spreadsheet reader did not load. Check your internet connection and reload.");
+  const suffix = file.name.split(".").pop().toLowerCase();
+  if (!["csv", "xlsx", "xlsm"].includes(suffix)) {
+    throw new Error("Upload a .csv, .xlsx, or .xlsm spreadsheet.");
+  }
+  const workbook = XLSX.read(await file.arrayBuffer(), { type: "array" });
+  const sheet = workbook.Sheets[workbook.SheetNames[0]];
+  const rows = XLSX.utils.sheet_to_json(sheet, { header: 1, defval: "", raw: false });
+  if (!rows.length || !rows[0].length) throw new Error("The selected worksheet is empty.");
+  const headers = rows[0].map((header) => String(header ?? "").trim());
+  const column = (names, required = false) => {
+    const index = headers.findIndex((header) => names.includes(normalizeTitle(header)));
+    if (index < 0 && required) {
+      throw new Error(`Could not find a ${names[0]} column. Found: ${headers.join(", ")}`);
+    }
+    return index;
+  };
+  const titleIndex = column(["game", "title", "name"], true);
+  const platformIndex = column(["platform", "store", "service"]);
+  const monthIndex = column(["hb choice month", "humble choice month", "bundle month", "month"]);
+  const games = [];
+  const unknown = [];
+  for (const [index, row] of rows.slice(1).entries()) {
+    const title = String(row[titleIndex] ?? "").trim();
+    if (!title) continue;
+    const platform = platformIndex < 0 ? "" : String(row[platformIndex] ?? "").trim();
+    const month = monthIndex < 0 ? "" : String(row[monthIndex] ?? "").trim();
+    const game = { title, platform, month, row_number: index + 2 };
+    if (!platform) unknown.push(game);
+    else if (normalizeTitle(platform).includes("steam")) games.push(game);
+  }
+  if (!rows.slice(1).some((row) => row.some((value) => String(value ?? "").trim()))) {
+    throw new Error("No data rows were found in the spreadsheet.");
+  }
+  if (!games.length) throw new Error("No rows with a Steam platform were found. Check the Platform column.");
+  return { games, unknown };
+}
+
+function normalizeTitle(value) {
+  return String(value ?? "")
+    .normalize("NFKD")
+    .replace(/\p{M}/gu, "")
+    .toLowerCase()
+    .replace(/&/g, " and ")
+    .replace(/[\u2010-\u2015]/g, "-")
+    .replace(/[^a-z0-9]+/g, " ")
+    .replace(/\s+/g, " ")
+    .trim();
+}
+
+function isExtra(title) {
+  return [
+    " dlc", " soundtrack", " artbook", " season pass", " expansion pass",
+    " costume pack", " resource pack", " currency", " bonus content",
+    " digital extras", " upgrade pack", " supporter pack",
+  ].some((marker) => ` ${normalizeTitle(title)}`.includes(marker));
+}
+
+function compareWishlist(steamGames, sheetGames) {
+  const candidates = new Map();
+  for (const game of sheetGames) {
+    if (isExtra(game.title)) continue;
+    const key = normalizeTitle(game.title);
+    if (key && !candidates.has(key)) candidates.set(key, game);
+  }
+  const matches = [];
+  for (const steamGame of steamGames) {
+    const query = normalizeTitle(steamGame.name);
+    if (!query || !candidates.size) continue;
+    const exact = candidates.get(query);
+    if (exact) {
+      matches.push(toMatch(steamGame, exact, 100, "Exact"));
+      continue;
+    }
+    let best;
+    for (const [key, game] of candidates) {
+      const score = weightedRatio(query, key);
+      if (!best || score > best.score) best = { game, score };
+    }
+    if (best && best.score >= 78) {
+      matches.push(toMatch(
+        steamGame,
+        best.game,
+        Math.round(best.score),
+        best.score >= 90 ? "Strong fuzzy" : "Review",
+      ));
+    }
+  }
+  return matches;
+}
+
+function toMatch(steamGame, sheetGame, score, matchType) {
+  return {
+    steam_title: steamGame.name,
+    appid: steamGame.appid,
+    sheet_title: sheetGame.title,
+    platform: sheetGame.platform,
+    month: sheetGame.month,
+    score,
+    match_type: matchType,
+  };
+}
+
+function weightedRatio(left, right) {
+  const short = left.length <= right.length ? left : right;
+  const long = left.length <= right.length ? right : left;
+  const lengthRatio = long.length / Math.max(1, short.length);
+  const scale = lengthRatio >= 1.5 ? 0.9 : 1;
+  const base = indelRatio(left, right);
+  const partial = partialRatio(short, long) * scale;
+  const tokenSort = indelRatio(sortWords(left), sortWords(right)) * scale;
+  const tokenPartial = partialRatio(sortWords(short), sortWords(long)) * scale;
+  const tokenSet = tokenSetRatio(left, right) * scale;
+  return Math.max(base, partial, tokenSort, tokenPartial, tokenSet);
+}
+
+function indelRatio(left, right) {
+  let previous = Array.from({ length: right.length + 1 }, (_, index) => index);
+  for (let i = 1; i <= left.length; i++) {
+    const current = [i];
+    for (let j = 1; j <= right.length; j++) {
+      current[j] = left[i - 1] === right[j - 1]
+        ? previous[j - 1]
+        : Math.min(previous[j] + 1, current[j - 1] + 1);
+    }
+    previous = current;
+  }
+  const distance = previous[right.length];
+  return left.length + right.length === 0
+    ? 100
+    : (left.length + right.length - distance) * 100 / (left.length + right.length);
+}
+
+function partialRatio(short, long) {
+  if (!short) return 100;
+  let best = 0;
+  const windowSize = short.length;
+  for (let start = 0; start <= long.length - windowSize; start++) {
+    best = Math.max(best, indelRatio(short, long.slice(start, start + windowSize)));
+    if (best === 100) return best;
+  }
+  return best;
+}
+
+function sortWords(value) {
+  return value.split(" ").filter(Boolean).sort().join(" ");
+}
+
+function tokenSetRatio(left, right) {
+  const leftWords = new Set(left.split(" ").filter(Boolean));
+  const rightWords = new Set(right.split(" ").filter(Boolean));
+  const common = [...leftWords].filter((word) => rightWords.has(word)).sort().join(" ");
+  const leftOnly = [...leftWords].filter((word) => !rightWords.has(word)).sort().join(" ");
+  const rightOnly = [...rightWords].filter((word) => !leftWords.has(word)).sort().join(" ");
+  const leftCombined = [common, leftOnly].filter(Boolean).join(" ");
+  const rightCombined = [common, rightOnly].filter(Boolean).join(" ");
+  return Math.max(
+    indelRatio(common, leftCombined),
+    indelRatio(common, rightCombined),
+    indelRatio(leftCombined, rightCombined),
+  );
+}
+
+function createReportUrl(matches, unknown) {
+  const workbook = XLSX.utils.book_new();
+  const headers = [
+    "Steam Game", "Steam App ID", "Spreadsheet Match", "Platform",
+    "HB Choice Month", "Confidence", "Match Type", "Steam Store",
+  ];
+  const rows = [...matches]
+    .sort((a, b) => b.score - a.score || a.steam_title.localeCompare(b.steam_title))
+    .map((match) => [
+      match.steam_title,
+      match.appid,
+      match.sheet_title,
+      match.platform,
+      match.month,
+      `${match.score}%`,
+      match.match_type,
+      `https://store.steampowered.com/app/${match.appid}/`,
+    ]);
+  const report = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+  report["!cols"] = [34, 14, 38, 18, 22, 14, 18, 48].map((wch) => ({ wch }));
+  report["!autofilter"] = { ref: report["!ref"] };
+  XLSX.utils.book_append_sheet(workbook, report, "Wishlist Matches");
+  if (unknown.length) {
+    const unknownRows = [
+      ["Spreadsheet Game", "Platform", "HB Choice Month", "Source Row"],
+      ...unknown.map((game) => [game.title, game.platform, game.month, game.row_number]),
+    ];
+    const unknownSheet = XLSX.utils.aoa_to_sheet(unknownRows);
+    unknownSheet["!cols"] = [42, 20, 24, 14].map((wch) => ({ wch }));
+    unknownSheet["!autofilter"] = { ref: unknownSheet["!ref"] };
+    XLSX.utils.book_append_sheet(workbook, unknownSheet, "Unknown Platform");
+  }
+  const data = XLSX.write(workbook, { bookType: "xlsx", type: "array" });
+  return URL.createObjectURL(new Blob([data], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  }));
+}
 
 function renderResults(data) {
   const exactSection = document.querySelector("#exact-section");

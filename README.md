@@ -99,6 +99,19 @@ python web_app.py
 
 Open `http://127.0.0.1:8000`, enter a Steam username/profile URL/SteamID64, and upload a `.csv`, `.xlsx`, or `.xlsm` game list. The wishlist must be public. The UI shows exact matches separately from fuzzy matches and lets you download the Excel report. Uploaded files are processed locally and limited to 25 MB; Steam profile and wishlist requests use Steam's public endpoints. Download reports expire when the app is restarted or after one hour.
 
+## GitHub Pages
+
+The browser UI can also be hosted as a static GitHub Pages site. It parses spreadsheets, matches game titles, and builds the Excel report in your browser. The spreadsheet is not uploaded. A small endpoint on your Render service fetches public Steam data because Steam may block cross-origin requests from browsers.
+
+To deploy:
+
+1. In the repository's **Settings → Pages**, select **GitHub Actions** as the build and deployment source. The included workflow publishes the `web/` directory on pushes to `master`.
+2. Deploy this repository's Python app on your existing Render service with the start command `python web_app.py`. The server reads Render's `PORT` environment variable and listens on all interfaces.
+3. Add a `PAGES_ORIGIN` environment variable to Render with the origin of your Pages site (for example, `https://phillipclayton.github.io`). Do not include the repository path or a trailing slash.
+4. Set `window.STEAM_PROXY_URL` in `web/config.js` to your Render service's endpoint, such as `https://your-service.onrender.com/api/steam`, then commit and push the changes.
+
+The Pages workflow handles website publishing, and Render handles Steam requests. The local Python web interface remains available; it does not require `PAGES_ORIGIN` when used locally.
+
 ## Matching behavior
 
 - **Exact**: same title after normalizing capitalization, punctuation, accents, and whitespace.

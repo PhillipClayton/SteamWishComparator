@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import secrets
 import tempfile
@@ -33,8 +34,24 @@ ROOT = Path(__file__).resolve().parent
 PAGE_PATH = ROOT / "web" / "index.html"
 MAX_UPLOAD_SIZE = 25 * 1024 * 1024
 ARTIFACT_TTL_SECONDS = 60 * 60
+STEAM_REQUESTS_PER_MINUTE = 12
 artifacts: dict[str, tuple[float, bytes]] = {}
 artifacts_lock = threading.Lock()
+steam_request_counts: dict[tuple[str, int], int] = {}
+steam_request_lock = threading.Lock()
+
+
+def allow_steam_request(client_ip: str) -> bool:
+    window = int(time.time() // 60)
+    with steam_request_lock:
+        expired = [key for key in steam_request_counts if key[1] < window]
+        for key in expired:
+            del steam_request_counts[key]
+        key = (client_ip, window)
+        if steam_request_counts.get(key, 0) >= STEAM_REQUESTS_PER_MINUTE:
+            return False
+        steam_request_counts[key] = steam_request_counts.get(key, 0) + 1
+        return True
 
 
 def parse_multipart(content_type: str, body: bytes) -> dict[str, tuple[str | None, bytes]]:
@@ -138,12 +155,24 @@ def compare_upload(filename: str, profile: str, content: bytes) -> tuple[dict, s
 class RequestHandler(BaseHTTPRequestHandler):
     server_version = "SteamWishlistMatcher"
 
-    def _send(self, status: int, body: bytes, content_type: str) -> None:
+    def _send(
+        self,
+        status: int,
+        body: bytes,
+        content_type: str,
+        extra_headers: dict[str, str] | None = None,
+    ) -> None:
         self.send_response(status)
         self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; frame-ancestors 'none'; base-uri 'none'")
+        self.send_header(
+            "Content-Security-Policy",
+            "default-src 'self'; script-src 'self' https://cdn.jsdelivr.net; "
+            "frame-ancestors 'none'; base-uri 'none'",
+        )
+        for name, value in (extra_headers or {}).items():
+            self.send_header(name, value)
         self.end_headers()
         self.wfile.write(body)
 
@@ -153,6 +182,32 @@ class RequestHandler(BaseHTTPRequestHandler):
             json.dumps(payload).encode("utf-8"),
             "application/json; charset=utf-8",
         )
+
+    def _steam_cors_headers(self) -> dict[str, str] | None:
+        allowed_origin = os.environ.get("PAGES_ORIGIN", "").rstrip("/")
+        if self.headers.get("Origin") != allowed_origin or not allowed_origin:
+            return None
+        return {
+            "Access-Control-Allow-Origin": allowed_origin,
+            "Access-Control-Allow-Methods": "POST, OPTIONS",
+            "Access-Control-Allow-Headers": "Content-Type",
+            "Access-Control-Max-Age": "86400",
+            "Vary": "Origin",
+        }
+
+    def do_OPTIONS(self) -> None:
+        if urlsplit(self.path).path != "/api/steam":
+            self._json(404, {"error": "Not found."})
+            return
+        headers = self._steam_cors_headers()
+        if not headers:
+            self._json(403, {"error": "This website is not allowed to use the Steam proxy."})
+            return
+        self.send_response(204)
+        for name, value in headers.items():
+            self.send_header(name, value)
+        self.send_header("X-Content-Type-Options", "nosniff")
+        self.end_headers()
 
     def do_GET(self) -> None:
         path = urlsplit(self.path).path
@@ -164,6 +219,7 @@ class RequestHandler(BaseHTTPRequestHandler):
             return
         static_files = {
             "/styles.css": (ROOT / "web" / "styles.css", "text/css; charset=utf-8"),
+            "/config.js": (ROOT / "web" / "config.js", "text/javascript; charset=utf-8"),
             "/app.js": (ROOT / "web" / "app.js", "text/javascript; charset=utf-8"),
         }
         if path in static_files:
@@ -201,7 +257,11 @@ class RequestHandler(BaseHTTPRequestHandler):
         self._json(404, {"error": "Not found."})
 
     def do_POST(self) -> None:
-        if urlsplit(self.path).path != "/api/compare":
+        path = urlsplit(self.path).path
+        if path == "/api/steam":
+            self._steam_data()
+            return
+        if path != "/api/compare":
             self._json(404, {"error": "Not found."})
             return
 
@@ -237,16 +297,82 @@ class RequestHandler(BaseHTTPRequestHandler):
         except (RuntimeError, OSError) as exc:
             self._json(400, {"error": str(exc)})
 
+    def _steam_data(self) -> None:
+        headers = self._steam_cors_headers()
+        if not headers:
+            self._json(403, {"error": "This website is not allowed to use the Steam proxy."})
+            return
+        if self.headers.get("Content-Type", "").split(";")[0].strip() != "application/json":
+            self._send_json(415, {"error": "Send a JSON request."}, headers)
+            return
+        if not allow_steam_request(self.client_address[0]):
+            self._send_json(429, {"error": "Too many Steam requests. Try again in a minute."}, headers)
+            return
+        try:
+            content_length = int(self.headers.get("Content-Length", "0"))
+        except ValueError:
+            self._send_json(400, {"error": "Invalid request size."}, headers)
+            return
+        if content_length <= 0 or content_length > 8192:
+            self._send_json(413, {"error": "Invalid request size."}, headers)
+            return
+        try:
+            payload = json.loads(self.rfile.read(content_length))
+            profile = payload.get("profile") if isinstance(payload, dict) else None
+            if not isinstance(profile, str) or not profile.strip():
+                raise ValueError("Enter a Steam username, SteamID64, or profile URL.")
+            if len(profile) > 2048:
+                raise ValueError("Steam profile input is too long.")
+
+            session = requests.Session()
+            session.headers.update({"User-Agent": USER_AGENT})
+            steam_id = resolve_steam_id(profile.strip(), session)
+            appids = fetch_wishlist(steam_id, session)
+            names = fetch_app_names(
+                appids,
+                session,
+                Path.home() / ".steam_wishlist_matcher_cache.json",
+            )
+            result = {
+                "steam_id": steam_id,
+                "wishlist_items": len(appids),
+                "games": [
+                    {"appid": appid, "name": names[appid]}
+                    for appid in appids
+                    if appid in names
+                ],
+            }
+            self._send(
+                200,
+                json.dumps(result).encode("utf-8"),
+                "application/json; charset=utf-8",
+                headers,
+            )
+        except (ValueError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            self._send_json(400, {"error": str(exc)}, headers)
+        except requests.RequestException as exc:
+            self._send_json(502, {"error": f"Steam could not be reached: {exc}"}, headers)
+        except (RuntimeError, OSError) as exc:
+            self._send_json(502, {"error": str(exc)}, headers)
+
+    def _send_json(self, status: int, payload: dict, headers: dict[str, str]) -> None:
+        self._send(
+            status,
+            json.dumps(payload).encode("utf-8"),
+            "application/json; charset=utf-8",
+            headers,
+        )
+
     def log_message(self, format: str, *args) -> None:
         print(f"[web] {self.address_string()} {format % args}")
 
 
 def main() -> None:
     parser = argparse.ArgumentParser(description="Run the local Steam wishlist comparison web app.")
-    parser.add_argument("--port", type=int, default=8000, help="Local web server port (default: 8000)")
+    parser.add_argument("--port", type=int, default=int(os.environ.get("PORT", "8000")), help="Web server port (default: 8000)")
     args = parser.parse_args()
-    server = ThreadingHTTPServer(("127.0.0.1", args.port), RequestHandler)
-    print(f"Steam Wishlist Matcher is ready at http://127.0.0.1:{args.port}")
+    server = ThreadingHTTPServer(("0.0.0.0", args.port), RequestHandler)
+    print(f"Steam Wishlist Matcher is ready on port {args.port}")
     try:
         server.serve_forever()
     except KeyboardInterrupt:
