@@ -89,6 +89,16 @@ python steam_matcher.py -f "./Unclaimed Games.xlsx" -s "https://steamcommunity.c
 
 Output defaults to `steam_wishlist_matches.xlsx`. Choose another path with `--output`.
 
+## Web interface
+
+Run the local browser UI with:
+
+```bash
+python web_app.py
+```
+
+Open `http://127.0.0.1:8000`, enter a Steam username/profile URL/SteamID64, and upload a `.csv`, `.xlsx`, or `.xlsm` game list. The wishlist must be public. The UI shows exact matches separately from fuzzy matches and lets you download the Excel report. Uploaded files are processed locally and limited to 25 MB; Steam profile and wishlist requests use Steam's public endpoints. Download reports expire when the app is restarted or after one hour.
+
 ## Matching behavior
 
 - **Exact**: same title after normalizing capitalization, punctuation, accents, and whitespace.

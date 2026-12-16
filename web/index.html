@@ -1,0 +1,123 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#090a12">
+  <title>Steam Wishlist Matcher // Cyberdeck</title>
+  <link rel="stylesheet" href="/styles.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <a class="brand" href="/" aria-label="Steam Wishlist Matcher home">
+        <span class="brand-mark" aria-hidden="true">S/W</span>
+        <span>STEAM<span class="brand-slash">/</span>MATCHER</span>
+      </a>
+      <div class="local-status"><span class="status-dot"></span> LOCAL SESSION <span class="status-divider">/</span> YOUR DATA STAYS YOURS</div>
+      <span class="build-tag">SYS.01</span>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div class="hero-copy">
+          <p class="eyebrow"><span class="eyebrow-line"></span> WISHLIST INTELLIGENCE // 01</p>
+          <h1>Find your next<br><span class="gradient-text">shared obsession.</span></h1>
+          <p class="hero-description">Cross-reference your Steam wishlist with your game library spreadsheet. Exact hits, surfaced first.</p>
+        </div>
+        <div class="hero-aside" aria-hidden="true">
+          <span class="orbital orbital-one"></span>
+          <span class="orbital orbital-two"></span>
+          <span class="orbital-core">SYNC<br>READY</span>
+          <span class="orbit-label">STEAM // DATA LINK</span>
+          <span class="orbit-coord">SYNC / NODE 01<br>LINK STABLE</span>
+        </div>
+      </section>
+
+      <section class="workspace" aria-labelledby="setup-title">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">01 — CONFIGURE YOUR SCAN</p>
+            <h2 id="setup-title">Load your data</h2>
+          </div>
+          <span class="step-indicator">INPUT <i></i> SCAN <i></i> RESULTS</span>
+        </div>
+
+        <form id="compare-form">
+          <div class="input-grid">
+            <div class="field-group">
+              <label for="profile">STEAM USERNAME OR ID <span class="required">*</span></label>
+              <div class="text-field">
+                <span class="field-prefix" aria-hidden="true">↗</span>
+                <input id="profile" name="profile" type="text" autocomplete="url" required
+                  placeholder="SteamID64, custom URL, or profile link">
+              </div>
+              <p class="field-note">Your wishlist must be public. No login or API key needed.</p>
+            </div>
+
+            <div class="field-group">
+              <label for="spreadsheet">GAME LIST SPREADSHEET <span class="required">*</span></label>
+              <label for="spreadsheet">GAME LIST SPREADSHEET <span class="required">*</span></label>
+              <label class="dropzone" id="dropzone" for="spreadsheet">
+                <input id="spreadsheet" name="spreadsheet" type="file" accept=".csv,.xlsx,.xlsm" required>
+                <span class="upload-glyph" aria-hidden="true">↑</span>
+                <span class="dropzone-copy"><strong id="file-label">Drop your file here</strong><span>or <u>browse files</u></span></span>
+                <span class="file-types">CSV / XLSX / XLSM <i>·</i> MAX 25 MB</span>
+              </label>
+              <p class="field-note">Needs a Game/Title column and a Platform column containing Steam.</p>
+            </div>
+          </div>
+
+          <div class="form-footer">
+            <p><span class="privacy-lock" aria-hidden="true">◆</span> Spreadsheet processed locally. Only public Steam data is requested.</p>
+            <button id="submit-button" class="primary-button" type="submit">
+              <span>RUN COMPARISON</span><span class="button-arrow" aria-hidden="true">↗</span>
+            </button>
+          </div>
+        </form>
+
+        <div id="loading" class="loading-panel" role="status" aria-live="polite" hidden>
+          <div class="loading-scan"><span></span></div>
+          <div class="loading-copy"><span class="loader" aria-hidden="true"></span><div><strong>COMPARISON IN PROGRESS</strong><p>Reading spreadsheet and syncing wishlist data from Steam…</p></div></div>
+          <span class="loading-code">DO NOT CLOSE THIS WINDOW</span>
+        </div>
+        <div id="error-message" class="error-message" role="alert" hidden></div>
+      </section>
+
+      <section id="results" class="results" aria-labelledby="results-title" hidden>
+        <div class="results-heading">
+          <div>
+            <p class="eyebrow">02 — SCAN COMPLETE <span class="complete-mark">✓</span></p>
+            <h2 id="results-title">Your match report</h2>
+            <p id="result-meta" class="result-meta"></p>
+          </div>
+          <a id="download-link" class="download-button" href="#">
+            <span class="download-icon" aria-hidden="true">↓</span><span>DOWNLOAD REPORT <small>.XLSX</small></span>
+          </a>
+        </div>
+        <div id="summary" class="summary-grid"></div>
+        <div id="exact-section" class="match-section exact-section" hidden>
+          <div class="match-heading">
+            <div><p class="eyebrow exact-eyebrow">TOP SIGNAL // 100% CONFIDENCE</p><h3>Exact matches <span id="exact-count" class="count-pill"></span></h3></div>
+            <span class="exact-stamp">PERFECT HIT</span>
+          </div>
+          <p class="section-description">The game title in your sheet matches your wishlist after normalizing punctuation, accents, and capitalization.</p>
+          <div id="exact-list" class="match-list"></div>
+        </div>
+        <div id="fuzzy-section" class="match-section" hidden>
+          <div class="match-heading"><div><p class="eyebrow">NEARBY SIGNALS</p><h3>Fuzzy matches</h3></div></div>
+          <div id="fuzzy-list" class="match-list"></div>
+        </div>
+        <div id="empty-results" class="empty-results" hidden>
+          <span class="empty-cross" aria-hidden="true">×</span>
+          <h3>No matching titles found</h3>
+          <p>Your spreadsheet was scanned, but none of its Steam games matched this wishlist. Check the profile and game/platform columns, then try again.</p>
+        </div>
+        <p id="unknown-note" class="unknown-note" hidden></p>
+      </section>
+    </main>
+    <footer><span>STEAM WISHLIST MATCHER</span><span>BUILT FOR YOUR BACKLOG <i>✳</i></span></footer>
+  </div>
+</body>
+</html>
