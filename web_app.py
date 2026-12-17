@@ -73,22 +73,25 @@ def parse_multipart(content_type: str, body: bytes) -> dict[str, tuple[str | Non
     return fields
 
 
-def compare_upload(filename: str, profile: str, content: bytes) -> tuple[dict, str]:
-    suffix = Path(filename).suffix.lower()
-    if suffix not in {".csv", ".xlsx", ".xlsm"}:
+def compare_upload(filename: str | None, profile: str, content: bytes) -> tuple[dict, str]:
+    suffix = Path(filename).suffix.lower() if filename else ""
+    if filename and suffix not in {".csv", ".xlsx", ".xlsm"}:
         raise ValueError("Upload a .csv, .xlsx, or .xlsm spreadsheet.")
     if not profile.strip():
         raise ValueError("Enter a Steam username, SteamID64, or profile URL.")
-    if not content:
+    if filename and not content:
         raise ValueError("The uploaded spreadsheet is empty.")
 
     with tempfile.TemporaryDirectory(prefix="steam-wishlist-") as workdir:
         work = Path(workdir)
-        spreadsheet = work / f"upload{suffix}"
-        spreadsheet.write_bytes(content)
-        sheet_games, unknown = load_spreadsheet(spreadsheet)
-        if not sheet_games:
-            raise ValueError("No rows with a Steam platform were found. Check the Platform column.")
+        sheet_games = []
+        unknown = []
+        if filename:
+            spreadsheet = work / f"upload{suffix}"
+            spreadsheet.write_bytes(content)
+            sheet_games, unknown = load_spreadsheet(spreadsheet)
+            if not sheet_games:
+                raise ValueError("No rows with a named platform were found. Check the Platform column.")
 
         session = requests.Session()
         session.headers.update({"User-Agent": USER_AGENT})
@@ -101,6 +104,7 @@ def compare_upload(filename: str, profile: str, content: bytes) -> tuple[dict, s
         )
 
         matches: list[Match] = []
+        matched_appids: set[int] = set()
         for appid in appids:
             title = names.get(appid)
             if not title:
@@ -109,6 +113,7 @@ def compare_upload(filename: str, profile: str, content: bytes) -> tuple[dict, s
             if match:
                 match.appid = appid
                 matches.append(match)
+                matched_appids.add(appid)
 
         output_path = work / "steam_wishlist_matches.xlsx"
         write_report(matches, unknown, output_path)
@@ -139,7 +144,7 @@ def compare_upload(filename: str, profile: str, content: bytes) -> tuple[dict, s
 
     result = {
         "steam_id": steam_id,
-        "uploaded_filename": Path(filename).name,
+        "uploaded_filename": Path(filename).name if filename else "No game list provided",
         "wishlist_items": len(appids),
         "match_count": len(matches),
         "no_match": max(0, len(appids) - len(matches)),
@@ -147,6 +152,11 @@ def compare_upload(filename: str, profile: str, content: bytes) -> tuple[dict, s
         "exact": [serialize(match) for match in exact],
         "strong_fuzzy": [serialize(match) for match in strong],
         "review": [serialize(match) for match in review],
+        "unmatched_games": [
+            {"appid": appid, "name": names[appid]}
+            for appid in appids
+            if appid not in matched_appids and appid in names
+        ],
         "download_url": f"/api/download/{token}",
     }
     return result, token
@@ -286,8 +296,6 @@ class RequestHandler(BaseHTTPRequestHandler):
             )
             file_name, content = fields.get("spreadsheet", (None, b""))
             profile = fields.get("profile", (None, b""))[1].decode("utf-8").strip()
-            if not file_name:
-                raise ValueError("Choose a spreadsheet file to upload.")
             result, _ = compare_upload(file_name, profile, content)
             self._json(200, result)
         except (ValueError, UnicodeDecodeError) as exc:

@@ -2,13 +2,13 @@
 
 A small local Python tool that compares your **public Steam wishlist** with a game list exported from Apple Numbers.
 
-It reports only games on your Steam wishlist that also appear in the spreadsheet. It does not list spreadsheet-only titles.
+It reports games on your Steam wishlist that also appear in the spreadsheet, regardless of which named store/platform the listed key supports. It does not list spreadsheet-only titles.
 
 ## Features
 
 - Reads `.xlsx`, `.xlsm`, and `.csv` exports from Apple Numbers.
 - Finds the `Game`, `Platform`, and optional `HB Choice Month` columns (column names are case-insensitive).
-- Considers rows whose Platform contains `Steam` (including `Steam - VR` and `Steam/EGS`).
+- Matches rows with any nonblank Platform/Store/Service value (for example Steam, Epic, GOG, or Amazon).
 - Keeps blank-platform rows separate in an `Unknown Platform` report tab.
 - Exact title matching plus fuzzy matching.
 - Excludes obvious DLC, soundtrack, and extra-content rows by default.
@@ -97,7 +97,7 @@ Run the local browser UI with:
 python web_app.py
 ```
 
-Open `http://127.0.0.1:8000`, enter a Steam username/profile URL/SteamID64, and upload a `.csv`, `.xlsx`, or `.xlsm` game list. The wishlist must be public. The UI shows exact matches separately from fuzzy matches and lets you download the Excel report. Uploaded files are processed locally and limited to 25 MB; Steam profile and wishlist requests use Steam's public endpoints. Download reports expire when the app is restarted or after one hour.
+Open `http://127.0.0.1:8000` and enter a Steam username/profile URL/SteamID64. Upload an optional `.csv`, `.xlsx`, or `.xlsm` game list; without a list, the UI warns and asks before searching the full wishlist. Enable discovery to see external store searches, price-comparison searches, and legitimate free-game promotion pages for wishlist games not matched in the list. The wishlist must be public. The UI shows exact matches separately from fuzzy matches and lets you download the Excel report. Uploaded files are processed locally and limited to 25 MB; Steam profile and wishlist requests use Steam's public endpoints. Download reports expire when the app is restarted or after one hour.
 
 ## GitHub Pages
 
@@ -118,6 +118,8 @@ The Pages workflow handles website publishing, and Render handles Steam requests
 - **Strong fuzzy**: similarity score at or above 90% by default.
 - **Review**: score from 78% through 89% by default.
 - Below 78%: omitted.
+
+Rows with a named platform are eligible, including non-Steam key stores such as Amazon, Epic, and GOG. Rows with a blank platform remain separate and are not matched.
 
 Change thresholds if needed:
 

@@ -59,19 +59,20 @@
             </div>
 
             <div class="field-group">
-              <label for="spreadsheet">GAME LIST SPREADSHEET <span class="required">*</span></label>
+              <label for="spreadsheet">GAME LIST SPREADSHEET <span class="optional">(OPTIONAL)</span></label>
               <label class="dropzone" id="dropzone" for="spreadsheet">
-                <input id="spreadsheet" name="spreadsheet" type="file" accept=".csv,.xlsx,.xlsm" required>
+                <input id="spreadsheet" name="spreadsheet" type="file" accept=".csv,.xlsx,.xlsm">
                 <span class="upload-glyph" aria-hidden="true">↑</span>
-                <span class="dropzone-copy"><strong id="file-label">Drop your file here</strong><span>or <u>browse files</u></span></span>
+                <span class="dropzone-copy"><strong id="file-label">Drop a file here (optional)</strong><span>or <u>browse files</u></span></span>
                 <span class="file-types">CSV / XLSX / XLSM <i>·</i> MAX 25 MB</span>
               </label>
-              <p class="field-note">Needs a Game/Title column and a Platform column containing Steam.</p>
+              <p class="field-note">Any named store/platform is accepted. Blank platforms remain excluded.</p>
             </div>
           </div>
 
+          <label class="discovery-option"><input id="discover-unmatched" type="checkbox"> Search store and price-comparison sites for wishlist games not in my list</label>
           <div class="form-footer">
-            <p><span class="privacy-lock" aria-hidden="true">◆</span> Spreadsheet stays in your browser. The proxy only requests public Steam data.</p>
+            <p><span class="privacy-lock" aria-hidden="true">◆</span> Spreadsheet stays in your browser. Search links go to store, price-comparison, and legitimate promotion pages.</p>
             <button id="submit-button" class="primary-button" type="submit">
               <span>RUN COMPARISON</span><span class="button-arrow" aria-hidden="true">↗</span>
             </button>
@@ -116,6 +117,11 @@
           <p>Your spreadsheet was scanned, but none of its Steam games matched this wishlist. Check the profile and game/platform columns, then try again.</p>
         </div>
         <p id="unknown-note" class="unknown-note" hidden></p>
+        <div id="discovery-section" class="match-section discovery-section" hidden>
+          <div class="match-heading"><div><p class="eyebrow">STORE SCOUT // EXTERNAL SEARCH</p><h3>Explore unmatched games</h3></div></div>
+          <p class="section-description">Open store searches, price-comparison results, or legitimate free-game promotion pages. Prices and availability are shown by those sites.</p>
+          <div id="discovery-list" class="discovery-list"></div>
+        </div>
       </section>
     </main>
     <footer><span>STEAM WISHLIST MATCHER</span><span>BUILT FOR YOUR BACKLOG <i>✳</i></span></footer>
