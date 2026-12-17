@@ -3,6 +3,7 @@ const fileInput = document.querySelector("#spreadsheet");
 const fileLabel = document.querySelector("#file-label");
 const dropzone = document.querySelector("#dropzone");
 const submitButton = document.querySelector("#submit-button");
+const discoveryCheckbox = document.querySelector("#discover-unmatched");
 const loading = document.querySelector("#loading");
 const errorMessage = document.querySelector("#error-message");
 const results = document.querySelector("#results");
@@ -10,7 +11,7 @@ const localServer = ["localhost", "127.0.0.1"].includes(location.hostname);
 let reportUrl;
 
 fileInput.addEventListener("change", () => {
-  fileLabel.textContent = fileInput.files[0]?.name || "Drop your file here";
+  fileLabel.textContent = fileInput.files[0]?.name || "Drop a file here (optional)";
 });
 
 for (const eventName of ["dragenter", "dragover"]) {
@@ -36,6 +37,11 @@ dropzone.addEventListener("drop", (event) => {
 
 form.addEventListener("submit", async (event) => {
   event.preventDefault();
+  const file = fileInput.files[0];
+  if (!file && !window.confirm("No game list was provided. Continue to search your Steam wishlist for store pages, legitimate free-game promotions, and price comparisons?")) {
+    return;
+  }
+  const discover = discoveryCheckbox.checked || !file;
   errorMessage.hidden = true;
   results.hidden = true;
   loading.hidden = false;
@@ -49,19 +55,20 @@ form.addEventListener("submit", async (event) => {
       throw new Error("The Steam proxy is not configured. Set STEAM_PROXY_URL in web/config.js.");
     }
     if (proxyUrl) {
-      const file = fileInput.files[0];
-      if (!file) throw new Error("Choose a spreadsheet file to upload.");
-      if (file.size > 25 * 1024 * 1024) throw new Error("Choose a spreadsheet smaller than 25 MB.");
-      const spreadsheet = await readSpreadsheet(file);
+      if (file && file.size > 25 * 1024 * 1024) throw new Error("Choose a spreadsheet smaller than 25 MB.");
+      const spreadsheet = file ? await readSpreadsheet(file) : { games: [], unknown: [] };
       const steam = await fetchSteamData(proxyUrl, form.elements.profile.value);
       const matches = compareWishlist(steam.games, spreadsheet.games);
+      const matchedAppids = new Set(matches.map((match) => match.appid));
       const payload = {
         steam_id: steam.steam_id,
-        uploaded_filename: file.name,
+        uploaded_filename: file?.name || "No game list provided",
         wishlist_items: steam.wishlist_items,
         match_count: matches.length,
         no_match: Math.max(0, steam.wishlist_items - matches.length),
         unknown_platform: spreadsheet.unknown.length,
+        unmatched_games: steam.games.filter((game) => !matchedAppids.has(game.appid)),
+        discovery_enabled: discover,
         exact: matches.filter((match) => match.match_type === "Exact"),
         strong_fuzzy: matches.filter((match) => match.match_type === "Strong fuzzy"),
         review: matches.filter((match) => match.match_type === "Review"),
@@ -76,6 +83,7 @@ form.addEventListener("submit", async (event) => {
       });
       const payload = await response.json();
       if (!response.ok) throw new Error(payload.error || "The comparison could not be completed.");
+      payload.discovery_enabled = discover;
       renderResults(payload);
     }
   } catch (error) {
@@ -137,12 +145,12 @@ async function readSpreadsheet(file) {
     const month = monthIndex < 0 ? "" : String(row[monthIndex] ?? "").trim();
     const game = { title, platform, month, row_number: index + 2 };
     if (!platform) unknown.push(game);
-    else if (normalizeTitle(platform).includes("steam")) games.push(game);
+    else games.push(game);
   }
   if (!rows.slice(1).some((row) => row.some((value) => String(value ?? "").trim()))) {
     throw new Error("No data rows were found in the spreadsheet.");
   }
-  if (!games.length) throw new Error("No rows with a Steam platform were found. Check the Platform column.");
+  if (!games.length) throw new Error("No rows with a named platform were found. Check the Platform column.");
   return { games, unknown };
 }
 
@@ -333,6 +341,9 @@ function renderResults(data) {
   exactSection.hidden = false;
   fuzzySection.hidden = data.strong_fuzzy.length + data.review.length === 0;
   emptyResults.hidden = data.match_count > 0;
+  emptyResults.querySelector("p").textContent = data.uploaded_filename === "No game list provided"
+    ? "No list was provided. Your wishlist games are ready to explore on stores, price-comparison sites, and legitimate free-game promotion pages."
+    : "Your spreadsheet was scanned, but none of its listed games matched this wishlist. Check the profile and game/platform columns, then try again.";
   for (const match of data.exact) exactList.append(makeMatchRow(match, true));
   if (data.exact.length === 0) {
     const emptyExact = document.createElement("p");
@@ -347,8 +358,44 @@ function renderResults(data) {
   unknownNote.textContent = data.unknown_platform
     ? `${data.unknown_platform} spreadsheet row${data.unknown_platform === 1 ? "" : "s"} had no platform set and were not used for matching. They are included on a separate tab in the report.`
     : "";
+  renderDiscoveries(data.discovery_enabled ? data.unmatched_games || [] : []);
   results.hidden = false;
   results.scrollIntoView({ behavior: "smooth", block: "start" });
+}
+
+function renderDiscoveries(games) {
+  const section = document.querySelector("#discovery-section");
+  const list = document.querySelector("#discovery-list");
+  list.replaceChildren();
+  section.hidden = games.length === 0;
+  for (const game of games) {
+    const card = document.createElement("article");
+    card.className = "discovery-card";
+    const title = document.createElement("h4");
+    title.textContent = game.name || game.steam_title;
+    const links = document.createElement("div");
+    links.className = "discovery-links";
+    const query = encodeURIComponent(game.name || game.steam_title);
+    const destinations = [
+      ["Steam", `https://store.steampowered.com/search/?term=${query}`],
+      ["Epic Games", `https://store.epicgames.com/en-US/browse?q=${query}`],
+      ["GOG", `https://www.gog.com/en/games?query=${query}`],
+      ["Amazon", `https://www.amazon.com/s?k=${query}&i=videogames`],
+      ["IsThereAnyDeal prices", `https://isthereanydeal.com/search/?q=${query}`],
+      ["GG.deals prices", `https://gg.deals/games/?title=${query}`],
+      ["Epic free games", "https://store.epicgames.com/en-US/free-games"],
+    ];
+    for (const [label, href] of destinations) {
+      const link = document.createElement("a");
+      link.href = href;
+      link.target = "_blank";
+      link.rel = "noopener noreferrer";
+      link.textContent = label;
+      links.append(link);
+    }
+    card.append(title, links);
+    list.append(card);
+  }
 }
 
 function summaryCard(value, label, highlighted = false) {

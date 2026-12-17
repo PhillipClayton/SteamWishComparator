@@ -55,12 +55,6 @@ def normalize_title(value: str) -> str:
     return re.sub(r"\s+", " ", value).strip()
 
 
-def is_steam_platform(platform: str) -> bool:
-    p = normalize_title(platform)
-    # Steam VR is still a Steam entitlement; Steam/EGS explicitly includes Steam.
-    return "steam" in p
-
-
 def is_probable_dlc_or_extras(title: str) -> bool:
     """Conservative exclusion of obvious add-ons; base-game titles remain eligible."""
     t = normalize_title(title)
@@ -73,7 +67,7 @@ def is_probable_dlc_or_extras(title: str) -> bool:
 
 
 def load_spreadsheet(path: Path, sheet_name: str | None = None) -> tuple[list[SheetGame], list[SheetGame]]:
-    """Return (eligible Steam rows, rows with blank/unknown platform)."""
+    """Return (rows with a named platform, rows with a blank platform)."""
     suffix = path.suffix.lower()
     rows: list[dict[str, Any]] = []
 
@@ -131,7 +125,7 @@ def load_spreadsheet(path: Path, sheet_name: str | None = None) -> tuple[list[Sh
         item = SheetGame(title, platform, month, row_num)
         if not platform:
             unknown.append(item)
-        elif is_steam_platform(platform):
+        else:
             eligible.append(item)
     return eligible, unknown
 
@@ -246,7 +240,7 @@ def fetch_app_names(appids: list[int], session: requests.Session, cache_path: Pa
 
 
 def best_match(steam_title: str, sheet_games: list[SheetGame], threshold: int, review_threshold: int) -> Match | None:
-    # Match only the eligible Steam rows, not unknown-platform or non-Steam rows.
+    # Match named-platform rows; blank-platform rows remain for manual review.
     candidates: dict[str, SheetGame] = {}
     for item in sheet_games:
         if is_probable_dlc_or_extras(item.title):
@@ -349,7 +343,7 @@ def main() -> int:
         print("Reading spreadsheet...")
         sheet_games, unknown = load_spreadsheet(spreadsheet, args.sheet)
         if not sheet_games:
-            raise RuntimeError("No rows with a Steam platform were found. Check the Platform column.")
+            raise RuntimeError("No rows with a named platform were found. Check the Platform column.")
         if args.include_extras:
             global is_probable_dlc_or_extras
             is_probable_dlc_or_extras = lambda title: False
